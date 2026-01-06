@@ -1,0 +1,85 @@
+DROP TABLE IF EXISTS tmp_external_sources;
+CREATE TEMP TABLE tmp_external_sources AS 
+(
+    SELECT 
+        craftsman_id, craftsman_name, craftsman_address, craftsman_birthday, craftsman_email, 
+        product_id, product_name, product_description, product_type, product_price, 
+        order_id, order_created_date, order_completion_date, order_status, 
+        c.customer_id, customer_name, customer_address, customer_birthday, customer_email
+    FROM external_source.craft_products_orders as cpo
+    LEFT JOIN external_source.customers as c ON c.customer_id=cpo.customer_id
+);
+
+WITH t_craft AS 
+(
+    SELECT DISTINCT craftsman_name, craftsman_address, craftsman_birthday, craftsman_email 
+    FROM tmp_external_sources
+), t_prod AS
+(
+    SELECT DISTINCT product_name, product_description, product_type, product_price 
+    FROM tmp_external_sources
+), t_cust AS
+(
+    SELECT DISTINCT customer_name, customer_address, customer_birthday, customer_email 
+    FROM tmp_external_sources
+);
+
+
+
+/* обновление существующих записей и добавление новых в dwh.d_craftsmans */
+MERGE INTO dwh.d_craftsman d
+USING t_craft
+ON d.craftsman_name = t_craft.craftsman_name AND d.craftsman_email = t_craft.craftsman_email
+WHEN MATCHED THEN
+  UPDATE SET craftsman_address = t_craft.craftsman_address, 
+craftsman_birthday = t_craft.craftsman_birthday, load_dttm = current_timestamp
+WHEN NOT MATCHED THEN
+  INSERT (craftsman_name, craftsman_address, craftsman_birthday, craftsman_email, load_dttm)
+  VALUES (t_craft.craftsman_name, t_craft.craftsman_address, t_craft.craftsman_birthday, t_craft.craftsman_email, current_timestamp);
+
+/* обновление существующих записей и добавление новых в dwh.d_products */
+MERGE INTO dwh.d_product d
+USING t_prod
+ON d.product_name = t_prod.product_name AND d.product_description = t_prod.product_description AND d.product_price = t_prod.product_price
+WHEN MATCHED THEN
+  UPDATE SET product_type= t_prod.product_type, load_dttm = current_timestamp
+WHEN NOT MATCHED THEN
+  INSERT (product_name, product_description, product_type, product_price, load_dttm)
+  VALUES (t_prod.product_name, t_prod.product_description, t_prod.product_type, t_prod.product_price, current_timestamp);
+
+/* обновление существующих записей и добавление новых в dwh.d_customer */
+MERGE INTO dwh.d_customer d
+USING t_cust
+ON d.customer_name = t_cust.customer_name AND d.customer_email = t_cust.customer_email
+WHEN MATCHED THEN
+  UPDATE SET customer_address= t_cust.customer_address, 
+customer_birthday= t_cust.customer_birthday, load_dttm = current_timestamp
+WHEN NOT MATCHED THEN
+  INSERT (customer_name, customer_address, customer_birthday, customer_email, load_dttm)
+  VALUES (t_cust.customer_name, t_cust.customer_address, t_cust.customer_birthday, t_cust.customer_email, current_timestamp);
+
+/* создание таблицы tmp_external_sources_fact */
+DROP TABLE IF EXISTS tmp_external_sources_fact;
+CREATE TEMP TABLE tmp_external_sources_fact AS 
+(
+    SELECT  dp.product_id,
+            dc.craftsman_id,
+            dcust.customer_id,
+            src.order_created_date,
+            src.order_completion_date,
+            src.order_status,
+            current_timestamp 
+    FROM tmp_external_sources tes
+    JOIN dwh.d_craftsman dc ON dc.craftsman_name = tes.craftsman_name and dc.craftsman_email = tes.craftsman_email 
+    JOIN dwh.d_customer dcust ON dcust.customer_name = tes.customer_name and dcust.customer_email = tes.customer_email 
+    JOIN dwh.d_product dp ON dp.product_name = tes.product_name and dp.product_description = tes.product_description and dp.product_price = tes.product_price
+);
+/* обновление существующих записей и добавление новых в dwh.f_order */
+MERGE INTO dwh.f_order f
+USING tmp_external_sources_fact t
+ON f.product_id = t.product_id AND f.craftsman_id = t.craftsman_id AND f.customer_id = t.customer_id AND f.order_created_date = t.order_created_date 
+WHEN MATCHED THEN
+  UPDATE SET order_completion_date = t.order_completion_date, order_status = t.order_status, load_dttm = current_timestamp
+WHEN NOT MATCHED THEN
+  INSERT (product_id, craftsman_id, customer_id, order_created_date, order_completion_date, order_status, load_dttm)
+  VALUES (t.product_id, t.craftsman_id, t.customer_id, t.order_created_date, t.order_completion_date, t.order_status, current_timestamp); 
