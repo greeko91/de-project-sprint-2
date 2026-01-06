@@ -1,4 +1,6 @@
+/* условие удаления таблицы, если она существует*/
 DROP TABLE IF EXISTS tmp_external_sources;
+/*создание временной таблицы для внешних источников*/
 CREATE TEMP TABLE tmp_external_sources AS 
 (
     SELECT 
@@ -10,6 +12,7 @@ CREATE TEMP TABLE tmp_external_sources AS
     LEFT JOIN external_source.customers as c ON c.customer_id=cpo.customer_id
 );
 
+/*создание cte-таблиц для уникальных записей craftsman_name, product_name и customer_name из внешних источников*/
 WITH t_craft AS 
 (
     SELECT DISTINCT craftsman_name, craftsman_address, craftsman_birthday, craftsman_email 
@@ -23,8 +26,6 @@ WITH t_craft AS
     SELECT DISTINCT customer_name, customer_address, customer_birthday, customer_email 
     FROM tmp_external_sources
 );
-
-
 
 /* обновление существующих записей и добавление новых в dwh.d_craftsmans */
 MERGE INTO dwh.d_craftsman d
@@ -58,8 +59,9 @@ WHEN NOT MATCHED THEN
   INSERT (customer_name, customer_address, customer_birthday, customer_email, load_dttm)
   VALUES (t_cust.customer_name, t_cust.customer_address, t_cust.customer_birthday, t_cust.customer_email, current_timestamp);
 
-/* создание таблицы tmp_external_sources_fact */
-DROP TABLE IF EXISTS tmp_external_sources_fact;
+/* условие удаления таблицы, если она существует*/
+DROP TABLE IF EXISTS tmp_external_sources_fact;  
+/* создание временной таблицы tmp_external_sources_fact */
 CREATE TEMP TABLE tmp_external_sources_fact AS 
 (
     SELECT  dp.product_id,
